@@ -747,6 +747,13 @@ document.addEventListener('DOMContentLoaded', async function () {
             }
         });
         if (languageSelect) languageSelect.addEventListener('change', debouncedSaveState);
+
+        // --- Stimme und Sprache/Akzent sind bewusst ENTKOPPELT ---
+        // Die obere Box (predefinedVoiceSelect) bestimmt allein die Stimme/Klangfarbe,
+        // die untere Box (languageSelect) allein den Akzent/language_id. Beide werden
+        // unabhaengig an engine.synthesize() (audio_prompt_path vs. language) uebergeben.
+        // Es gibt daher KEINEN Auto-Switch der Stimme beim Sprachwechsel mehr.
+
         if (outputFormatSelect) outputFormatSelect.addEventListener('change', debouncedSaveState);
 
         // NEW: Model management listeners
@@ -880,7 +887,11 @@ document.addEventListener('DOMContentLoaded', async function () {
         if (cfgWeightSlider && genParams.cfg_weight !== undefined) cfgWeightSlider.value = genParams.cfg_weight;
         if (speedFactorSlider && genParams.speed_factor !== undefined) speedFactorSlider.value = genParams.speed_factor;
         if (seedInput && genParams.seed !== undefined) seedInput.value = genParams.seed;
-        if (languageSelect && genParams.language !== undefined) languageSelect.value = genParams.language;
+        // FIX: Presets duerfen die Sprachauswahl NICHT mehr ueberschreiben.
+        // Alle mitgelieferten Presets sind language:"en"; beim multilingualen Modell
+        // soll die vom Nutzer gewaehlte Sprache erhalten bleiben (sonst wird dt. Text
+        // mit englischen Ausspracheregeln gelesen -> Kauderwelsch).
+        // if (languageSelect && genParams.language !== undefined) languageSelect.value = genParams.language;
         if (temperatureValueDisplay && temperatureSlider) temperatureValueDisplay.textContent = temperatureSlider.value;
         if (exaggerationValueDisplay && exaggerationSlider) exaggerationValueDisplay.textContent = exaggerationSlider.value;
         if (cfgWeightValueDisplay && cfgWeightSlider) cfgWeightValueDisplay.textContent = cfgWeightSlider.value;

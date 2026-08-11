@@ -889,6 +889,10 @@ async def custom_tts_endpoint(
     logger.info(
         f"Received /tts request: mode='{request.voice_mode}', format='{request.output_format}'"
     )
+    logger.info(
+        f"TTS effective language_id='{request.language if request.language is not None else get_gen_default_language()}' "
+        f"(requested={request.language!r}, voice_mode={request.voice_mode})"
+    )
     logger.debug(
         f"TTS params: seed={request.seed}, split={request.split_text}, chunk_size={request.chunk_size}"
     )
