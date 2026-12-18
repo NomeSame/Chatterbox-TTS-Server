@@ -4,6 +4,7 @@
 # configuration management, and file uploads.
 
 import os
+import json
 import io
 import asyncio
 import struct
@@ -949,6 +950,20 @@ async def custom_tts_endpoint(
             f"Using reference audio for cloning: {request.reference_audio_filename}"
         )
 
+    accent_path_for_engine: Optional[str] = None
+    if request.use_accent_donor and audio_prompt_path_for_engine:
+        lang = request.language if request.language is not None else get_gen_default_language()
+        try:
+            fname = json.loads(
+                (Path(__file__).parent / "ui" / "voice_language_map.json").read_text(encoding="utf-8")
+            ).get(lang)
+            cand = utils.safe_resolve_within(get_predefined_voices_path(ensure_absolute=True), fname) if fname else None
+            if cand and cand.is_file() and cand != audio_prompt_path_for_engine:
+                accent_path_for_engine = str(cand)
+        except Exception as e:
+            logger.warning(f"Accent donor lookup failed ({e}); continuing without donor.")
+        logger.info(f"Accent donor for language '{lang}': {accent_path_for_engine}")
+
     perf_monitor.record("Parameters and voice path resolved")
 
     all_audio_segments_np: List[np.ndarray] = []
@@ -1029,6 +1044,7 @@ async def custom_tts_endpoint(
                         cfg_weight=cfg_weight_val,
                         seed=seed_val,
                         language=language_val,
+                        accent_prompt_path=accent_path_for_engine,
                     ),
                 )
 
@@ -1105,6 +1121,7 @@ async def custom_tts_endpoint(
                     if request.language is not None
                     else get_gen_default_language()
                 ),
+                accent_prompt_path=accent_path_for_engine,
             )
             perf_monitor.record(f"Engine synthesized chunk {i+1}")
 

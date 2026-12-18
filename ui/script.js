@@ -1077,6 +1077,7 @@ document.addEventListener('DOMContentLoaded', async function () {
             speed_factor: parseFloat(speedFactorSlider.value),
             seed: parseInt(seedInput.value, 10),
             language: languageSelect.value,
+            use_accent_donor: !!document.getElementById('accent-donor')?.checked,
             voice_mode: currentVoiceMode,
             split_text: splitTextToggle.checked,
             chunk_size: parseInt(chunkSizeSlider.value, 10),

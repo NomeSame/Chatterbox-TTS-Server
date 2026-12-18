@@ -52,6 +52,10 @@ class CustomTTSRequest(BaseModel):
         "predefined",  # Default voice mode
         description="Voice mode: 'predefined' for a built-in voice, 'clone' for voice cloning using a reference audio.",
     )
+    use_accent_donor: bool = Field(
+        False,
+        description="Multilingual only: take pronunciation from the language sample in ui/voice_language_map.json, keep timbre of the chosen voice.",
+    )
     predefined_voice_id: Optional[str] = Field(
         None,
         description="Filename of the predefined voice to use (e.g., 'default_sample.wav'). Required if voice_mode is 'predefined'.",
