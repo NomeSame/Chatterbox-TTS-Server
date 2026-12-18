@@ -1,0 +1,5 @@
+{
+  "_comment": "Sprachcode -> Stimmen-Dateiname aus dem voices/-Ordner. Fehlt die Sprache ODER existiert die Datei nicht, wird der en-Eintrag als Default genommen.",
+  "en": "Emily.wav",
+  "de": "Roman_DE.wav"
+}

@@ -125,6 +125,64 @@ def _conds_cache_key(path: str, exaggeration: float) -> tuple:
     return (path, mtime, exaggeration)
 
 
+def _apply_accent_donor(
+    main_voice_path: str, accent_voice_path: str, exaggeration: float
+) -> bool:
+    """
+    Accent-Donor (Ansatz A) — baut HYBRIDE Conditionals fuer das multilinguale Modell:
+
+      - Timbre/Identitaet  (speaker_emb + S3Gen-Vocoder-Referenz)  -> von der HAUPTSTIMME
+      - Aussprache/Prosodie (cond_prompt_speech_tokens)            -> vom AKZENTGEBER
+
+    So bleibt die Klangfarbe der Hauptstimme erhalten, waehrend die Aussprache-Referenz
+    des Akzentgebers einfliesst. Setzt chatterbox_model.conds; danach muss generate()
+    mit audio_prompt_path=None aufgerufen werden, damit die gesetzten conds genutzt werden.
+
+    Rueckgabe True = Hybrid gesetzt (oder harmloser Fallback auf reine Hauptstimme).
+    Bei Fehlern bleiben die conds = reine Hauptstimme (kein Crash).
+    """
+    model = chatterbox_model
+    try:
+        import librosa
+        from chatterbox.models.s3tokenizer import S3_SR
+        from chatterbox.models.s3gen import S3GEN_SR
+        from chatterbox.models.t3.modules.cond_enc import T3Cond
+
+        # 1. Basis-Conditionals der Hauptstimme (Timbre bleibt Hauptstimme).
+        model.prepare_conditionals(main_voice_path, exaggeration=exaggeration)
+
+        # 2. Aussprache-/Prosodie-Tokens des Akzentgebers berechnen
+        #    (gleiche Schritte wie in ChatterboxMultilingualTTS.prepare_conditionals).
+        plen = model.t3.hp.speech_cond_prompt_len
+        if not plen:
+            logger.warning(
+                "Accent-Donor: speech_cond_prompt_len=0 — Akzentgeber ohne Wirkung, Hauptstimme unveraendert."
+            )
+            return True
+        ref_wav, _ = librosa.load(accent_voice_path, sr=S3GEN_SR)
+        ref_16k = librosa.resample(ref_wav, orig_sr=S3GEN_SR, target_sr=S3_SR)
+        accent_tokens, _ = model.s3gen.tokenizer.forward(
+            [ref_16k[: model.ENC_COND_LEN]], max_len=plen
+        )
+        accent_tokens = torch.atleast_2d(accent_tokens).to(model.device)
+
+        # 3. Nur die Aussprache-Tokens ersetzen; speaker_emb + emotion_adv (und die
+        #    S3Gen-Vocoder-Referenz conds.gen) bleiben von der Hauptstimme.
+        _c = model.conds.t3
+        model.conds.t3 = T3Cond(
+            speaker_emb=_c.speaker_emb,
+            cond_prompt_speech_tokens=accent_tokens,
+            emotion_adv=_c.emotion_adv,
+        ).to(device=model.device)
+        return True
+    except Exception as e:
+        logger.error(
+            f"Accent-Donor fehlgeschlagen ({e}); nutze Hauptstimme ohne Donor.",
+            exc_info=True,
+        )
+        return False
+
+
 def set_seed(seed_value: int):
     """
     Sets the seed for torch, random, and numpy for reproducibility.
@@ -432,6 +490,7 @@ def synthesize(
     cfg_weight: float = 0.5,
     seed: int = 0,
     language: str = "en",
+    accent_prompt_path: Optional[str] = None,
 ) -> Tuple[Optional[torch.Tensor], Optional[int]]:
     """
     Synthesizes audio from text using the loaded TTS model.
@@ -445,6 +504,9 @@ def synthesize(
         seed: Random seed for generation. If 0, default randomness is used.
               If non-zero, a global seed is set for reproducibility.
         language: Language code for multilingual model (e.g., 'en', 'it', 'de').
+        accent_prompt_path: Optional Accent-Donor (Ansatz A, nur multilingual). Wenn gesetzt,
+              wird die Aussprache-/Prosodie-Referenz dieser Datei genutzt, waehrend Timbre/
+              Klangfarbe von `audio_prompt_path` (Hauptstimme) erhalten bleibt. None = aus.
 
     Returns:
         A tuple containing the audio waveform (torch.Tensor) and the sample rate (int),
@@ -476,13 +538,36 @@ def synthesize(
         # Turbo ignores exaggeration in conds; others include it in the key.
         effective_prompt = audio_prompt_path
         conds_key = None
+
+        # Accent-Donor (Ansatz A): nur multilingual + Hauptstimme + Akzentgeber gesetzt.
+        use_accent = bool(
+            accent_prompt_path
+            and audio_prompt_path
+            and loaded_model_type == "multilingual"
+        )
+
         if audio_prompt_path and hasattr(chatterbox_model, "conds"):
             ex_for_key = 0.0 if loaded_model_type == "turbo" else exaggeration
-            conds_key = _conds_cache_key(audio_prompt_path, ex_for_key)
+            if use_accent:
+                conds_key = _conds_cache_key(
+                    f"{audio_prompt_path}||accent::{accent_prompt_path}", ex_for_key
+                )
+            else:
+                conds_key = _conds_cache_key(audio_prompt_path, ex_for_key)
+
             if conds_key in _conds_cache:
                 chatterbox_model.conds = _conds_cache[conds_key]
                 effective_prompt = None  # conds already set, skip prepare_conditionals
-                logger.debug(f"Voice cache hit: {audio_prompt_path}")
+                logger.debug(f"Voice cache hit: {conds_key[0]}")
+            elif use_accent:
+                # Hybrid-Conditionals bauen (Timbre Hauptstimme + Aussprache Akzentgeber).
+                _apply_accent_donor(audio_prompt_path, accent_prompt_path, exaggeration)
+                effective_prompt = None  # conds gesetzt -> generate ohne prepare
+                logger.info(
+                    f"Accent-Donor aktiv: voice='{audio_prompt_path}' accent_ref='{accent_prompt_path}'"
+                )
+                if chatterbox_model.conds is not None:
+                    _conds_cache[conds_key] = chatterbox_model.conds
 
         # Call the core model's generate method.
         # autocast promotes float32 inputs to bfloat16 to match T3/S3Gen weights,
